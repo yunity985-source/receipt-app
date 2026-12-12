@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { CATEGORIES, CATEGORY_NAMES, categoryColor, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod } from './categories.js';
+import { CATEGORIES, CATEGORY_NAMES, categoryColor, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
 import { analyzeReceipt, hasApiKey } from './claude.js';
 
 const $view = document.getElementById('view');
@@ -15,7 +15,11 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 const monthOf = (date) => (date || '').slice(0, 7);
 const shiftMonth = (ym, diff) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + diff, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 const monthLabel = (ym) => { const [y, m] = ym.split('-'); return `${y}年${Number(m)}月`; };
-const methodOf = (r) => (PAYMENT_METHOD_NAMES.includes(r.paymentMethod) ? r.paymentMethod : guessPaymentMethod(r.payment));
+const methodOf = (r) => {
+  // AEON Pay 追加前に QRコード決済として保存したものも AEON Pay として扱う
+  if (r.paymentMethod === 'QRコード決済' && AEON_PAY.test(r.payment || '')) return 'AEON Pay';
+  return PAYMENT_METHOD_NAMES.includes(r.paymentMethod) ? r.paymentMethod : guessPaymentMethod(r.payment);
+};
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 function toast(msg, ms = 2500) {
@@ -338,7 +342,7 @@ async function renderEditor(id) {
         <label class="field"><span>時刻</span><input id="f-time" type="time" value="${esc(r.time)}"></label>
       </div>
       <label class="field"><span>支払方法</span><select id="f-method">${PAYMENT_METHODS.map((p) => `<option value="${p.name}" ${p.name === methodOf(r) ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}</select></label>
-      <label class="field"><span>支払の詳細（カード名・サービス名など）</span><input id="f-payment" value="${esc(r.payment)}" placeholder="例: VISA ****1234、PayPay、Suica"></label>
+      <label class="field"><span>支払の詳細（カード名・サービス名など）</span><input id="f-payment" value="${esc(r.payment)}" placeholder="例: VISA ****1234、チャージ払い、Suica"></label>
     </section>
     <section class="card">
       <div class="row"><h2 style="margin:0">明細</h2><span class="spacer"></span><button class="btn secondary" id="additem">＋ 行を追加</button></div>

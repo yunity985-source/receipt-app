@@ -20,6 +20,7 @@ export const PAYMENT_METHODS = [
   { name: 'クレジットカード', icon: '💳', color: '#3a86ff' },
   { name: '電子マネー', icon: '📶', color: '#e9c46a' },
   { name: 'QRコード決済', icon: '📱', color: '#e76f51' },
+  { name: 'AEON Pay', icon: '🟣', color: '#b5179e' },
   { name: 'デビットカード', icon: '🏦', color: '#7b6cd9' },
   { name: 'その他', icon: '🧾', color: '#9c6644' },
   { name: '不明', icon: '❔', color: '#adb5bd' },
@@ -30,12 +31,15 @@ export function paymentInfo(name) {
   return PAYMENT_METHODS.find((p) => p.name === name) || PAYMENT_METHODS.at(-1);
 }
 
+export const AEON_PAY = /AEON\s?Pay|イオンペイ/i;
+
 // 支払方法の種類がないレシート（以前のデータ）は、支払方法の文字から推測する
 export function guessPaymentMethod(text) {
   const t = String(text || '');
   if (!t) return '不明';
   if (/現金/.test(t)) return '現金';
   if (/デビット/i.test(t)) return 'デビットカード';
+  if (AEON_PAY.test(t)) return 'AEON Pay';
   if (/PayPay|楽天ペイ|d払い|au\s?PAY|メルペイ|LINE\s?Pay|QR|バーコード/i.test(t)) return 'QRコード決済';
   if (/Suica|PASMO|ICOCA|WAON|nanaco|Edy|\biD\b|QUICPay|交通系|電子マネー/.test(t)) return '電子マネー';
   if (/クレジット|カード|VISA|Master|JCB|AMEX|American|Diners|クレカ/i.test(t)) return 'クレジットカード';
