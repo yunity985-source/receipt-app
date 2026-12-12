@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { CATEGORIES, CATEGORY_NAMES, categoryColor } from './categories.js';
+import { CATEGORIES, CATEGORY_NAMES, categoryColor, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod } from './categories.js';
 import { analyzeReceipt, hasApiKey } from './claude.js';
 
 const $view = document.getElementById('view');
@@ -15,6 +15,7 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 const monthOf = (date) => (date || '').slice(0, 7);
 const shiftMonth = (ym, diff) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + diff, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 const monthLabel = (ym) => { const [y, m] = ym.split('-'); return `${y}年${Number(m)}月`; };
+const methodOf = (r) => (PAYMENT_METHOD_NAMES.includes(r.paymentMethod) ? r.paymentMethod : guessPaymentMethod(r.payment));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 function toast(msg, ms = 2500) {
@@ -102,6 +103,12 @@ async function renderHome(ym) {
   const monthTotals = months.map((mm) => sumOf(all.filter((r) => monthOf(r.date) === mm)));
   const maxMonth = Math.max(1, ...monthTotals);
 
+  const byPay = {};
+  for (const r of inMonth) { const p = methodOf(r); byPay[p] = (byPay[p] || 0) + (Number(r.total) || 0); }
+  const pays = PAYMENT_METHODS.filter((p) => byPay[p.name] > 0).sort((a, b) => byPay[b.name] - byPay[a.name]);
+  const maxPay = Math.max(1, ...pays.map((p) => byPay[p.name]));
+  const payCount = (name) => inMonth.filter((r) => methodOf(r) === name).length;
+
   let diffHtml = '';
   if (prevTotal > 0) {
     const d = total - prevTotal;
@@ -134,6 +141,20 @@ async function renderHome(ym) {
       ${!inMonth.length ? '<div class="empty">この月のレシートはまだありません。<br>下の「撮影」から追加しましょう。</div>' : ''}
     </section>
 
+    ${pays.length ? `
+    <section class="card">
+      <h2>支払方法別</h2>
+      ${pays.map((p) => `
+        <div class="cat">
+          <div class="row">
+            <span>${p.icon}</span><span>${p.name}</span><span class="muted">${payCount(p.name)}枚</span><span class="spacer"></span>
+            <span class="muted">${Math.round((byPay[p.name] / total) * 100)}%</span>
+            <span class="amt">${yen(byPay[p.name])}</span>
+          </div>
+          <div class="bar" style="width:${(byPay[p.name] / maxPay) * 100}%;background:${p.color}"></div>
+        </div>`).join('')}
+    </section>` : ''}
+
     <section class="card">
       <h2>月ごとの推移</h2>
       <div class="months">
@@ -154,7 +175,7 @@ async function renderHome(ym) {
             <span class="noimg" data-img="${esc(r.id)}"></span>
             <div class="info">
               <div class="store">${esc(r.store || '（店名なし）')}${statusBadge(r)}</div>
-              <div class="muted">${esc(r.date)} ${esc(r.time || '')}・${(r.items || []).length}品目</div>
+              <div class="muted">${esc(r.date)} ${esc(r.time || '')}・${(r.items || []).length}品目・${paymentInfo(methodOf(r)).icon}${esc(methodOf(r))}</div>
             </div>
             <div class="amt">${yen(r.total)}</div>
           </a>`).join('')}
@@ -223,7 +244,7 @@ function renderAdd() {
 
 function baseReceipt() {
   const now = new Date().toISOString();
-  return { id: newId(), date: todayStr(), time: '', store: '', total: 0, tax: 0, payment: '', items: [], note: '', status: 'pending', createdAt: now, updatedAt: now };
+  return { id: newId(), date: todayStr(), time: '', store: '', total: 0, tax: 0, paymentMethod: '不明', payment: '', items: [], note: '', status: 'pending', createdAt: now, updatedAt: now };
 }
 
 async function onImagePicked(e) {
@@ -260,7 +281,8 @@ async function runAnalysis(id) {
         time: res.time,
         total: res.total,
         tax: res.tax,
-        payment: res.payment,
+        paymentMethod: PAYMENT_METHOD_NAMES.includes(res.payment_method) ? res.payment_method : '不明',
+        payment: res.payment_detail,
         items: res.items,
         note: res.note,
         status: 'done',
@@ -308,14 +330,15 @@ async function renderEditor(id) {
     ${isBusy ? `<section class="card" style="text-align:center"><div class="spinner"></div><div>Claude がレシートを読み取っています…</div><div class="muted">10〜30秒ほどかかります。他の画面に移っても続きます。</div></section>` : `
     ${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}
     <section class="card">
+      <label class="field"><span>店名</span><input id="f-store" value="${esc(r.store)}"></label>
       <div class="grid2">
-        <label class="field"><span>店名</span><input id="f-store" value="${esc(r.store)}"></label>
         <label class="field"><span>合計（税込）</span><input id="f-total" type="number" inputmode="numeric" value="${Number(r.total) || 0}"></label>
+        <label class="field"><span>うち消費税</span><input id="f-tax" type="number" inputmode="numeric" value="${Number(r.tax) || 0}"></label>
         <label class="field"><span>日付</span><input id="f-date" type="date" value="${esc(r.date)}"></label>
         <label class="field"><span>時刻</span><input id="f-time" type="time" value="${esc(r.time)}"></label>
-        <label class="field"><span>支払方法</span><input id="f-payment" value="${esc(r.payment)}"></label>
-        <label class="field"><span>うち消費税</span><input id="f-tax" type="number" inputmode="numeric" value="${Number(r.tax) || 0}"></label>
       </div>
+      <label class="field"><span>支払方法</span><select id="f-method">${PAYMENT_METHODS.map((p) => `<option value="${p.name}" ${p.name === methodOf(r) ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}</select></label>
+      <label class="field"><span>支払の詳細（カード名・サービス名など）</span><input id="f-payment" value="${esc(r.payment)}" placeholder="例: VISA ****1234、PayPay、Suica"></label>
     </section>
     <section class="card">
       <div class="row"><h2 style="margin:0">明細</h2><span class="spacer"></span><button class="btn secondary" id="additem">＋ 行を追加</button></div>
@@ -391,6 +414,7 @@ async function renderEditor(id) {
       total: Number(document.getElementById('f-total').value) || 0,
       date: document.getElementById('f-date').value || todayStr(),
       time: document.getElementById('f-time').value,
+      paymentMethod: document.getElementById('f-method').value,
       payment: document.getElementById('f-payment').value.trim(),
       tax: Number(document.getElementById('f-tax').value) || 0,
       items: items.filter((i) => i.name || i.price),
@@ -507,10 +531,10 @@ document.getElementById('importInput').addEventListener('change', async (e) => {
 async function exportCsv() {
   const receipts = (await db.listReceipts()).sort((a, b) => a.date.localeCompare(b.date));
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [['日付', '店名', '品名', '数量', '金額', '分類', 'レシート合計'].map(q).join(',')];
+  const lines = [['日付', '店名', '品名', '数量', '金額', '分類', 'レシート合計', '支払方法', '支払詳細'].map(q).join(',')];
   for (const r of receipts) {
-    if (!r.items?.length) lines.push([r.date, r.store, '', '', '', '', r.total].map(q).join(','));
-    for (const i of r.items || []) lines.push([r.date, r.store, i.name, i.quantity, i.price, i.category, r.total].map(q).join(','));
+    if (!r.items?.length) lines.push([r.date, r.store, '', '', '', '', r.total, methodOf(r), r.payment].map(q).join(','));
+    for (const i of r.items || []) lines.push([r.date, r.store, i.name, i.quantity, i.price, i.category, r.total, methodOf(r), r.payment].map(q).join(','));
   }
   // Excel で文字化けしないよう BOM を付ける
   download(`receipts-${todayStr()}.csv`, new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }));

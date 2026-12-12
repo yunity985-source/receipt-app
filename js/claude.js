@@ -1,6 +1,6 @@
 // Claude API でレシート画像を読み取り、明細と分類を JSON で受け取る
 import Anthropic from 'https://esm.sh/@anthropic-ai/sdk';
-import { CATEGORY_NAMES } from './categories.js';
+import { CATEGORY_NAMES, PAYMENT_METHOD_NAMES } from './categories.js';
 
 const MODEL = 'claude-opus-5-5';
 
@@ -13,7 +13,11 @@ const SCHEMA = {
     time: { type: 'string', description: '購入時刻 HH:MM。不明なら空文字' },
     total: { type: 'integer', description: '支払った合計金額（税込、円）' },
     tax: { type: 'integer', description: '消費税額の合計（円）。不明なら 0' },
-    payment: { type: 'string', description: '支払方法（現金、クレジット、電子マネー等）。不明なら空文字' },
+    payment_method: { type: 'string', enum: PAYMENT_METHOD_NAMES, description: '支払方法の種類' },
+    payment_detail: {
+      type: 'string',
+      description: '支払方法の詳細（カードブランドと下4桁、電子マネーやQR決済のサービス名など）。わからなければ空文字',
+    },
     items: {
       type: 'array',
       items: {
@@ -30,7 +34,7 @@ const SCHEMA = {
     },
     note: { type: 'string', description: '読み取れなかった箇所など、利用者への短い注意。なければ空文字' },
   },
-  required: ['is_receipt', 'store', 'date', 'time', 'total', 'tax', 'payment', 'items', 'note'],
+  required: ['is_receipt', 'store', 'date', 'time', 'total', 'tax', 'payment_method', 'payment_detail', 'items', 'note'],
   additionalProperties: false,
 };
 
@@ -41,6 +45,16 @@ const SYSTEM = `あなたは日本のレシートを読み取る担当です。�
 - total は実際に支払った税込合計。
 - category は次から最も近いものを選ぶ: ${CATEGORY_NAMES.join('、')}。
   例: 野菜・肉・パン・調味料=食料品、お茶・ジュース・酒・お菓子=飲料・お菓子、飲食店での食事=外食、洗剤・ティッシュ・文具=日用品、薬・化粧品=医療・美容。
+- payment_method はレシートの手がかりから判別する:
+  - 現金: 「お預り」「お釣り」「現金」の記載
+  - クレジットカード: 「クレジット」「カード」「VISA」「Mastercard」「JCB」「AMEX」、伏字のカード番号（****1234）、「承認番号」「売上票」、カードのタッチ決済
+  - 電子マネー: Suica・PASMOなど交通系IC、WAON、nanaco、楽天Edy、iD、QUICPay
+  - QRコード決済: PayPay、楽天ペイ、d払い、au PAY、メルペイ など
+  - デビットカード: 「デビット」の記載
+  - その他: 商品券・ギフトカード・ポイント全額払いなど
+  - 不明: 手がかりがない
+  複数の方法で支払った場合は金額が大きい方を選び、payment_detail に内訳を書く。
+  payment_detail にはカードブランドと下4桁（例: VISA ****1234）やサービス名（例: PayPay、Suica）を書く。カード番号の全桁は書かない。
 - 文字がかすれて読めない部分は推測で埋め、note に一言書く。`;
 
 export function hasApiKey() {
