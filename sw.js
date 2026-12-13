@@ -1,5 +1,5 @@
 // オフラインでも画面を開けるよう、アプリ本体をキャッシュする
-const CACHE = 'receipt-app-v6';
+const CACHE = 'receipt-app-v7';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/db.js', 'js/localdb.js', 'js/supabase.js', 'js/claude.js', 'js/categories.js'];
 
@@ -15,7 +15,7 @@ self.addEventListener('fetch', (e) => {
   const host = new URL(req.url).hostname;
   if (req.method !== 'GET' || host.endsWith('supabase.co') || host === 'api.anthropic.com') return;
   e.respondWith(
-    fetch(req).then((res) => {
+    fetch(req, { cache: 'no-cache' }).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req))
