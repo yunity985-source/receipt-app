@@ -2,6 +2,7 @@ import * as db from './db.js';
 import * as localdb from './localdb.js';
 import { supabase } from './supabase.js';
 import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
+import { SKINS, currentSkin, applySkin } from './skins.js';
 import { analyzeReceipt, hasApiKey } from './claude.js';
 
 const $view = document.getElementById('view');
@@ -636,6 +637,15 @@ async function renderSettings() {
       <button class="btn block" id="upload">${localCount} 枚をアップロード</button>
     </section>` : ''}
     <section class="card">
+      <h2>スキン（見た目）</h2>
+      <p class="muted">この端末だけの設定です。相手の見た目は変わりません。</p>
+      <div class="skins">${SKINS.map((s) => `
+        <button class="skinopt${s.id === currentSkin().id ? ' on' : ''}" data-skin="${s.id}">
+          <span class="sw">${s.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+          <b>${s.name}</b><small>${s.desc}</small>
+        </button>`).join('')}</div>
+    </section>
+    <section class="card">
       <h2>データ</h2>
       <p class="muted">共有中のレシート ${count} 枚<br>データは Supabase（クラウド）に保存され、家計簿のメンバーだけが見られます。</p>
       <button class="btn secondary block" id="backup">💾 バックアップを書き出す（画像込み）</button>
@@ -661,6 +671,11 @@ async function renderSettings() {
     toast('保存しました');
     renderSettings();
   };
+  document.querySelectorAll('.skinopt').forEach((b) => b.onclick = () => {
+    const s = applySkin(b.dataset.skin);
+    document.querySelectorAll('.skinopt').forEach((x) => x.classList.toggle('on', x === b));
+    toast(`「${s.name}」にしました`);
+  });
   document.getElementById('upload')?.addEventListener('click', uploadLocalData);
   document.getElementById('backup').onclick = exportBackup;
   document.getElementById('restore').onclick = () => document.getElementById('importInput').click();
@@ -765,6 +780,7 @@ $view.addEventListener('focusout', (e) => {
 
 // ---------- 起動 ----------
 navigator.storage?.persist?.();
+applySkin(currentSkin().id);
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 相手が登録・変更したら、集計画面を更新する

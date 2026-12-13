@@ -25,7 +25,7 @@ button, input, select { font: inherit; color: inherit; }
 
 .topbar {
   position: sticky; top: 0; z-index: 5;
-  background: var(--accent); color: #fff;
+  background: var(--topbar, var(--accent)); color: #fff;
   padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
 }
 .topbar h1 { margin: 0; font-size: 17px; font-weight: 600; }
@@ -131,3 +131,95 @@ main { padding: 12px; max-width: 640px; margin: 0 auto; }
 .dupwarn .receipt { background: var(--bg); border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; border: 0; }
 .invite { font-size: 26px; font-weight: 700; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
 .tabbar[hidden] { display: none; }
+
+/* ===================== スキン ===================== */
+/* 設定画面の選択肢 */
+.skins { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.skinopt {
+  border: 2px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg);
+  text-align: left; cursor: pointer;
+}
+.skinopt.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.skinopt .sw { display: flex; gap: 4px; margin-bottom: 6px; }
+.skinopt .sw i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0,0,0,.12); }
+.skinopt b { display: block; font-size: 14px; }
+.skinopt small { color: var(--muted); font-size: 11px; line-height: 1.3; display: block; }
+
+/* ゆめかわ：パステルのピンク＆ラベンダー、まるい形 */
+html[data-skin="cute"] {
+  --bg: #fff0f6; --card: #ffffff; --text: #5a3d55; --muted: #a07f9a;
+  --line: #f7d6e6; --accent: #f06292; --accent-soft: #fde2ef; --danger: #e0457b;
+  --radius: 22px;
+  --topbar: linear-gradient(120deg, #f8a5c2 0%, #f48fb1 40%, #c9a7f5 100%);
+  font-family: "Hiragino Maru Gothic ProN", "Hiragino Maru Gothic Pro", "M PLUS Rounded 1c", "Kosugi Maru", -apple-system, sans-serif;
+  background: radial-gradient(circle at 10% 20%, #ffe3f0 0 60px, transparent 61px),
+              radial-gradient(circle at 90% 70%, #efe3ff 0 80px, transparent 81px), #fff0f6;
+  background-attachment: fixed;
+}
+html[data-skin="cute"] .topbar h1::before { content: "♡ "; }
+html[data-skin="cute"] .topbar h1::after { content: " ✧"; }
+html[data-skin="cute"] .card { box-shadow: 0 4px 14px rgba(240, 98, 146, .10); border-color: #fbe0ec; }
+html[data-skin="cute"] .btn { border-radius: 999px; background: linear-gradient(120deg, #f48fb1, #c9a7f5); }
+html[data-skin="cute"] .btn.secondary { background: var(--accent-soft); }
+html[data-skin="cute"] .btn.danger { background: transparent; }
+html[data-skin="cute"] .stack, html[data-skin="cute"] .cat .bar { border-radius: 999px; }
+html[data-skin="cute"] .months .m .b { border-radius: 10px 10px 3px 3px; }
+html[data-skin="cute"] .tabbar { border-radius: 22px 22px 0 0; box-shadow: 0 -4px 14px rgba(240, 98, 146, .12); border: 0; }
+html[data-skin="cute"] .total { color: #e0457b; }
+
+/* ナチュラル：生成り・テラコッタ・オリーブ、文字大きめで読みやすく */
+html[data-skin="natural"] {
+  --bg: #faf5ec; --card: #fffdf8; --text: #3d342b; --muted: #85786a;
+  --line: #eadfcd; --accent: #b5653f; --accent-soft: #f5e3d6; --danger: #b0413e;
+  --radius: 16px;
+  --topbar: #b5653f;
+  font-size: 17px;
+}
+html[data-skin="natural"] .card { border-color: #eadfcd; box-shadow: 0 1px 0 #eadfcd; }
+html[data-skin="natural"] .card h2 { font-size: 17px; color: #7d4a2e; }
+html[data-skin="natural"] .muted { font-size: 14px; }
+html[data-skin="natural"] .tabbar a { font-size: 12px; }
+html[data-skin="natural"] .total { color: #7d4a2e; }
+html[data-skin="natural"] .months .m.cur .b { background: #7d8b4e; }
+html[data-skin="natural"] .topbar { border-bottom: 3px solid #7d8b4e; }
+
+/* クール：ダーク＋ネオン、角ばった形、数字は等幅 */
+html[data-skin="cool"] {
+  --bg: #0e1116; --card: #161b22; --text: #e6edf3; --muted: #8b949e;
+  --line: #262d36; --accent: #00d1c1; --accent-soft: #10302f; --danger: #ff5c5c;
+  --radius: 6px;
+  --topbar: #0e1116;
+  color-scheme: dark;
+}
+html[data-skin="cool"] .topbar { border-bottom: 1px solid #00d1c1; }
+html[data-skin="cool"] .topbar h1 { letter-spacing: 2px; text-transform: uppercase; }
+html[data-skin="cool"] .topbar h1::before { content: "▍"; color: #00d1c1; }
+html[data-skin="cool"] .btn { border-radius: 4px; color: #0e1116; }
+html[data-skin="cool"] .btn.secondary { color: var(--accent); border: 1px solid #1f5450; }
+html[data-skin="cool"] .btn.danger { color: var(--danger); }
+html[data-skin="cool"] .total, html[data-skin="cool"] .amt, html[data-skin="cool"] .invite {
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+html[data-skin="cool"] .total { color: #00d1c1; text-shadow: 0 0 18px rgba(0, 209, 193, .35); }
+html[data-skin="cool"] .months .m.cur .b { background: #ff9f1c; box-shadow: 0 0 10px rgba(255, 159, 28, .5); }
+html[data-skin="cool"] .stack, html[data-skin="cool"] .cat .bar { border-radius: 2px; }
+html[data-skin="cool"] .tabbar { background: #0e1116; }
+html[data-skin="cool"] .tabbar a.active { text-shadow: 0 0 8px rgba(0, 209, 193, .6); }
+html[data-skin="cool"] .badge { background: #3a2a0a; color: #ffb347; }
+html[data-skin="cool"] .note { background: #2a2410; color: #f0d58a; }
+html[data-skin="cool"] .dupwarn h2 { color: #ffb347; }
+
+/* 和モダン：藍色＋朱色、明朝体の見出し */
+html[data-skin="wa"] {
+  --bg: #f4f1e8; --card: #fffdf7; --text: #24262b; --muted: #77746b;
+  --line: #e2dccb; --accent: #22335c; --accent-soft: #e2e6ef; --danger: #c8402f;
+  --radius: 4px;
+  --topbar: #22335c;
+}
+html[data-skin="wa"] .topbar { border-bottom: 3px solid #c8402f; }
+html[data-skin="wa"] .topbar h1, html[data-skin="wa"] .card h2, html[data-skin="wa"] .total, html[data-skin="wa"] .monthnav .label {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", serif;
+}
+html[data-skin="wa"] .card h2 { border-left: 4px solid #c8402f; padding-left: 8px; }
+html[data-skin="wa"] .months .m.cur .b { background: #c8402f; }
+html[data-skin="wa"] .btn { border-radius: 2px; }

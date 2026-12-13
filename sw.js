@@ -1,7 +1,7 @@
 // オフラインでも画面を開けるよう、アプリ本体をキャッシュする
-const CACHE = 'receipt-app-v7';
+const CACHE = 'receipt-app-v8';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/db.js', 'js/localdb.js', 'js/supabase.js', 'js/claude.js', 'js/categories.js'];
+  'js/app.js', 'js/db.js', 'js/localdb.js', 'js/supabase.js', 'js/claude.js', 'js/categories.js', 'js/skins.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
