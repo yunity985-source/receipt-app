@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { CATEGORIES, CATEGORY_NAMES, categoryColor, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
+import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
 import { analyzeReceipt, hasApiKey } from './claude.js';
 
 const $view = document.getElementById('view');
@@ -619,6 +619,21 @@ $view.addEventListener('focusout', (e) => {
 });
 
 // ---------- 起動 ----------
+// 「お酒」分類の追加前に「飲料・お菓子」で登録したお酒を、品名から一度だけ振り分ける
+async function migrateAlcohol() {
+  if (localStorage.getItem('migrated_alcohol')) return;
+  let moved = 0;
+  for (const r of await db.listReceipts()) {
+    let changed = false;
+    for (const i of r.items || []) {
+      if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) { i.category = 'お酒'; changed = true; moved++; }
+    }
+    if (changed) await db.saveReceipt(r);
+  }
+  localStorage.setItem('migrated_alcohol', '1');
+  if (moved) toast(`登録済みの ${moved} 品目を「お酒」に振り分けました`, 4000);
+}
+
 navigator.storage?.persist?.(); // ブラウザに勝手に消されないよう要求
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
-route();
+migrateAlcohol().catch(console.error).finally(route);

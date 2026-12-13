@@ -2,6 +2,7 @@
 export const CATEGORIES = [
   { name: '食料品', color: '#2a9d8f' },
   { name: '飲料・お菓子', color: '#8ab17d' },
+  { name: 'お酒', color: '#c9184a' },
   { name: '外食', color: '#e9c46a' },
   { name: '日用品', color: '#f4a261' },
   { name: '医療・美容', color: '#e76f51' },
@@ -13,6 +14,14 @@ export const CATEGORIES = [
 ];
 
 export const CATEGORY_NAMES = CATEGORIES.map((c) => c.name);
+
+// 品名からお酒かどうかを推測する（「お酒」分類を追加する前のデータの振り分け用）
+const ALCOHOL = /ビール|発泡酒|新ジャンル|第[3三]のビール|ﾋﾞｰﾙ|チューハイ|酎ハイ|ﾁｭｰﾊｲ|サワー|ハイボール|ワイン|日本酒|清酒|純米|吟醸|焼酎|泡盛|ウイスキー|ウィスキー|ブランデー|(?<!ニン)ジン(?!ジャー)|ウォッカ|ラム酒|テキーラ|梅酒|果実酒|リキュール|マッコリ|紹興酒|どぶろく|スーパードライ|一番搾り|黒ラベル|プレモル|プレミアムモルツ|ヱビス|エビス|金麦|のどごし|本麒麟|氷結|ほろよい|檸檬堂|ストロングゼロ|-196|角瓶|トリス|ブラックニッカ|鬼ころし|鏡月|いいちこ|黒霧島|宝焼酎/;
+const NON_ALCOHOL = /ノンアル|アルコールフリー|ALC\.?0|0\.00%|オールフリー|ゼロイチ/i;
+export function looksLikeAlcohol(name) {
+  const n = String(name || '').normalize('NFKC');
+  return ALCOHOL.test(n) && !NON_ALCOHOL.test(n);
+}
 
 // 支払方法の種類
 export const PAYMENT_METHODS = [
