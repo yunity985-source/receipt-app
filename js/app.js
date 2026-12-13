@@ -1,4 +1,6 @@
 import * as db from './db.js';
+import * as localdb from './localdb.js';
+import { supabase } from './supabase.js';
 import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
 import { analyzeReceipt, hasApiKey } from './claude.js';
 
@@ -6,6 +8,9 @@ const $view = document.getElementById('view');
 const analyzing = new Set(); // 読み取り中のレシートID
 let objectUrls = [];
 let openCategory = null;
+let session = null; // ログイン情報
+let member = null; // { household_id, display_name, households: { name, invite_code } }
+let members = []; // 同じ家計簿のメンバー
 
 // ---------- ユーティリティ ----------
 const yen = (n) => '¥' + Math.round(n || 0).toLocaleString('ja-JP');
@@ -80,6 +85,9 @@ async function route() {
   objectUrls.forEach((u) => URL.revokeObjectURL(u));
   objectUrls = [];
   const h = location.hash.replace(/^#/, '') || '/';
+  document.querySelector('.tabbar').hidden = !(session && member);
+  if (!session) return renderLogin();
+  if (!member) return renderJoin();
   const tab = h.startsWith('/settings') ? 'settings' : h.startsWith('/add') ? 'add' : 'home';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
 
@@ -90,7 +98,105 @@ async function route() {
   m = h.match(/^\/m\/(\d{4}-\d{2})$/);
   return renderHome(m ? m[1] : monthOf(todayStr()));
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => route().catch(showError));
+
+function showError(err) {
+  console.error(err);
+  $view.innerHTML = `<section class="card"><h2>エラー</h2><p>${esc(err.message || err)}</p><button class="btn" onclick="location.reload()">再読み込み</button></section>`;
+}
+
+const memberName = (userId) => members.find((m) => m.user_id === userId)?.display_name || '';
+
+// ---------- ログイン ----------
+function renderLogin(mode = 'login') {
+  const isSignup = mode === 'signup';
+  $view.innerHTML = `
+    <section class="card">
+      <h2>${isSignup ? '新しく登録' : 'ログイン'}</h2>
+      <p class="muted">夫婦それぞれのメールアドレスで登録すると、同じ家計簿を共有できます。</p>
+      <form id="authform">
+        <label class="field"><span>メールアドレス</span><input id="email" type="email" autocomplete="email" required></label>
+        <label class="field"><span>パスワード${isSignup ? '（8文字以上）' : ''}</span><input id="password" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" minlength="${isSignup ? 8 : 1}" required></label>
+        <button class="btn block" type="submit">${isSignup ? '登録する' : 'ログイン'}</button>
+      </form>
+      <button class="btn secondary block" id="switch">${isSignup ? 'すでに登録済みの方はこちら（ログイン）' : 'はじめての方はこちら（新規登録）'}</button>
+      ${isSignup ? '' : '<button class="iconbtn" id="forgot" style="font-size:14px">パスワードを忘れた</button>'}
+    </section>`;
+  document.getElementById('switch').onclick = () => renderLogin(isSignup ? 'login' : 'signup');
+  document.getElementById('forgot')?.addEventListener('click', async () => {
+    const email = document.getElementById('email').value.trim();
+    if (!email) return toast('メールアドレスを入力してください');
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: appUrl() });
+    toast(error ? '送信できませんでした：' + error.message : 'パスワード再設定のメールを送りました', 4000);
+  });
+  document.getElementById('authform').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    if (isSignup) {
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: appUrl() } });
+      btn.disabled = false;
+      if (error) return toast('登録できませんでした：' + error.message, 5000);
+      if (!data.session) {
+        $view.innerHTML = `<section class="card"><h2>確認メールを送りました</h2>
+          <p>${esc(email)} に届いたメールのリンクを開いて登録を完了してください。<br>そのあと、このアプリに戻ってログインしてください。</p>
+          <button class="btn block" id="tologin">ログイン画面へ</button></section>`;
+        document.getElementById('tologin').onclick = () => renderLogin('login');
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      btn.disabled = false;
+      if (error) toast(/Email not confirmed/i.test(error.message) ? 'メールの確認がまだです。届いたメールのリンクを開いてください。' : 'ログインできませんでした。メールアドレスとパスワードを確認してください。', 5000);
+    }
+  };
+}
+
+const appUrl = () => location.origin + location.pathname;
+
+// ---------- 家計簿を作る / 参加する ----------
+function renderJoin() {
+  $view.innerHTML = `
+    <section class="card">
+      <h2>招待コードで参加する</h2>
+      <p class="muted">相手がすでに家計簿を作っている場合は、相手の「設定」に表示される招待コードを入力してください。</p>
+      <label class="field"><span>招待コード</span><input id="code" autocapitalize="characters" placeholder="例: 1A2B3C4D"></label>
+      <label class="field"><span>あなたの表示名</span><input id="name1" placeholder="例: はなこ"></label>
+      <button class="btn block" id="join">参加する</button>
+    </section>
+    <section class="card">
+      <h2>新しく家計簿を作る</h2>
+      <p class="muted">最初の1人だけが作ります。作ったあと、招待コードを相手に伝えてください。</p>
+      <label class="field"><span>家計簿の名前</span><input id="hname" value="わが家"></label>
+      <label class="field"><span>あなたの表示名</span><input id="name2" placeholder="例: たろう"></label>
+      <button class="btn secondary block" id="create">作る</button>
+    </section>
+    <button class="btn danger block" id="logout">ログアウト</button>`;
+  const call = async (fn, args) => {
+    const { error } = await supabase.rpc(fn, args);
+    if (error) return toast(error.message, 5000);
+    await loadMember();
+    route();
+  };
+  document.getElementById('join').onclick = () => call('join_household', { p_code: document.getElementById('code').value, p_display_name: document.getElementById('name1').value });
+  document.getElementById('create').onclick = () => call('create_household', { p_name: document.getElementById('hname').value, p_display_name: document.getElementById('name2').value });
+  document.getElementById('logout').onclick = () => supabase.auth.signOut();
+}
+
+async function loadMember() {
+  member = null;
+  members = [];
+  if (!session) return;
+  const { data, error } = await supabase.from('members').select('user_id, household_id, display_name, households(name, invite_code)').eq('user_id', session.user.id).maybeSingle();
+  if (error) throw new Error('家計簿の情報を読み込めませんでした：' + error.message);
+  member = data;
+  if (member) {
+    const { data: list } = await supabase.from('members').select('user_id, display_name').eq('household_id', member.household_id);
+    members = list || [];
+    db.init(member.household_id, session.user.id);
+  }
+}
 
 // ---------- 集計（ホーム） ----------
 async function renderHome(ym) {
@@ -182,7 +288,7 @@ async function renderHome(ym) {
             <span class="noimg" data-img="${esc(r.id)}"></span>
             <div class="info">
               <div class="store">${esc(r.store || '（店名なし）')}${statusBadge(r)}</div>
-              <div class="muted">${esc(r.date)} ${esc(r.time || '')}・${(r.items || []).length}品目・${paymentInfo(methodOf(r)).icon}${esc(methodOf(r))}</div>
+              <div class="muted">${esc(r.date)} ${esc(r.time || '')}・${(r.items || []).length}品目・${paymentInfo(methodOf(r)).icon}${esc(methodOf(r))}${members.length > 1 && memberName(r.createdBy) ? '・👤' + esc(memberName(r.createdBy)) : ''}</div>
             </div>
             <div class="amt">${yen(r.total)}</div>
           </a>`).join('')}
@@ -510,53 +616,92 @@ async function renderEditor(id) {
 
 // ---------- 設定 ----------
 async function renderSettings() {
-  const key = localStorage.getItem('anthropic_api_key') || '';
-  let usage = '';
-  if (navigator.storage?.estimate) {
-    const est = await navigator.storage.estimate();
-    usage = `使用中 ${(est.usage / 1024 / 1024).toFixed(1)} MB`;
-  }
   const count = (await db.listReceipts()).length;
+  const localCount = await countLocalReceipts();
+  const h = member.households || {};
 
   $view.innerHTML = `
     <section class="card">
-      <h2>Claude API キー</h2>
-      <p class="muted">レシートの自動読み取りに使います。キーはこの端末のブラウザ内にだけ保存されます。<br>
-      取得：<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Claude Console</a> → API Keys。1枚あたり数円程度の料金がかかります。</p>
-      <label class="field"><span>APIキー</span><input id="apikey" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(key)}"></label>
-      <div class="row"><button class="btn" id="savekey">保存</button>${key ? '<button class="btn secondary" id="delkey">削除</button>' : ''}</div>
+      <h2>家計簿「${esc(h.name)}」</h2>
+      <p class="muted">メンバー：${members.map((m) => esc(m.display_name) + (m.user_id === session.user.id ? '（あなた）' : '')).join('、')}</p>
+      <p class="muted">相手を招待するときは、この招待コードを伝えてください。相手はアプリで新規登録したあと「招待コードで参加する」に入力します。</p>
+      <div class="row"><span class="invite">${esc(h.invite_code)}</span><span class="spacer"></span><button class="btn secondary" id="copycode">コピー</button></div>
+      <label class="field" style="margin-top:12px"><span>あなたの表示名</span><input id="myname" value="${esc(member.display_name)}"></label>
+      <button class="btn secondary" id="savename">表示名を保存</button>
     </section>
+    ${localCount ? `
+    <section class="card dupwarn">
+      <h2>この端末に以前のデータがあります</h2>
+      <p class="muted">共有版にする前にこの端末へ保存したレシートが ${localCount} 枚あります。アップロードすると、夫婦で共有できるようになります。</p>
+      <button class="btn block" id="upload">${localCount} 枚をアップロード</button>
+    </section>` : ''}
     <section class="card">
       <h2>データ</h2>
-      <p class="muted">レシート ${count} 枚・${usage}<br>データはこの端末の中だけにあります。機種変更やブラウザのデータ削除に備えて、ときどきバックアップしてください。</p>
+      <p class="muted">共有中のレシート ${count} 枚<br>データは Supabase（クラウド）に保存され、家計簿のメンバーだけが見られます。</p>
       <button class="btn secondary block" id="backup">💾 バックアップを書き出す（画像込み）</button>
       <button class="btn secondary block" id="restore">📂 バックアップから復元</button>
       <button class="btn secondary block" id="csv">📄 明細をCSVで書き出す</button>
-      <button class="btn danger block" id="wipe">すべてのデータを削除</button>
+      <button class="btn danger block" id="wipe">共有データをすべて削除</button>
+    </section>
+    <section class="card">
+      <p class="muted">ログイン中：${esc(session.user.email)}</p>
+      <button class="btn danger block" id="logout">ログアウト</button>
     </section>
   `;
 
-  document.getElementById('savekey').onclick = () => {
-    const v = document.getElementById('apikey').value.trim();
-    if (v) localStorage.setItem('anthropic_api_key', v);
-    else localStorage.removeItem('anthropic_api_key');
+  document.getElementById('copycode').onclick = async () => {
+    try { await navigator.clipboard.writeText(h.invite_code); toast('コピーしました'); } catch { toast(h.invite_code); }
+  };
+  document.getElementById('savename').onclick = async () => {
+    const name = document.getElementById('myname').value.trim();
+    if (!name) return;
+    const { error } = await supabase.from('members').update({ display_name: name }).eq('user_id', session.user.id);
+    if (error) return toast('保存できませんでした：' + error.message);
+    await loadMember();
     toast('保存しました');
     renderSettings();
   };
-  document.getElementById('delkey')?.addEventListener('click', () => {
-    localStorage.removeItem('anthropic_api_key');
-    toast('キーを削除しました');
-    renderSettings();
-  });
+  document.getElementById('upload')?.addEventListener('click', uploadLocalData);
   document.getElementById('backup').onclick = exportBackup;
   document.getElementById('restore').onclick = () => document.getElementById('importInput').click();
   document.getElementById('csv').onclick = exportCsv;
   document.getElementById('wipe').onclick = async () => {
-    if (!confirm(`レシート${count}枚と画像をすべて削除します。元に戻せません。よろしいですか？`)) return;
+    if (!confirm(`夫婦で共有しているレシート${count}枚と画像をすべて削除します。相手の画面からも消え、元に戻せません。よろしいですか？`)) return;
     await db.clearAll();
     toast('すべて削除しました');
     renderSettings();
   };
+  document.getElementById('logout').onclick = async () => {
+    if (!confirm('ログアウトしますか？')) return;
+    await supabase.auth.signOut();
+  };
+}
+
+// ---------- 以前の端末内データの引き継ぎ ----------
+async function countLocalReceipts() {
+  if (localStorage.getItem('local_uploaded')) return 0;
+  try { return (await localdb.listReceipts()).length; } catch { return 0; }
+}
+
+async function uploadLocalData() {
+  const list = await localdb.listReceipts();
+  const btn = document.getElementById('upload');
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const r of list) {
+      btn.textContent = `アップロード中… ${done}/${list.length}`;
+      for (const i of r.items || []) if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) i.category = 'お酒';
+      const blob = await localdb.getImage(r.id);
+      await db.saveReceipt(r, blob || null);
+      done++;
+    }
+    localStorage.setItem('local_uploaded', '1');
+    toast(`${done} 枚をアップロードしました`, 4000);
+  } catch (err) {
+    toast(`${done} 枚まで完了。エラー：${err.message}`, 6000);
+  }
+  renderSettings();
 }
 
 function download(filename, blob) {
@@ -619,21 +764,41 @@ $view.addEventListener('focusout', (e) => {
 });
 
 // ---------- 起動 ----------
-// 「お酒」分類の追加前に「飲料・お菓子」で登録したお酒を、品名から一度だけ振り分ける
-async function migrateAlcohol() {
-  if (localStorage.getItem('migrated_alcohol')) return;
-  let moved = 0;
-  for (const r of await db.listReceipts()) {
-    let changed = false;
-    for (const i of r.items || []) {
-      if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) { i.category = 'お酒'; changed = true; moved++; }
-    }
-    if (changed) await db.saveReceipt(r);
-  }
-  localStorage.setItem('migrated_alcohol', '1');
-  if (moved) toast(`登録済みの ${moved} 品目を「お酒」に振り分けました`, 4000);
-}
-
-navigator.storage?.persist?.(); // ブラウザに勝手に消されないよう要求
+navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
-migrateAlcohol().catch(console.error).finally(route);
+
+// 相手が登録・変更したら、集計画面を更新する
+db.onChange(() => {
+  const h = location.hash;
+  if (h === '' || h === '#/' || h.startsWith('#/m/')) route().catch(showError);
+});
+
+supabase.auth.onAuthStateChange((event, newSession) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    setTimeout(async () => {
+      const pw = prompt('新しいパスワードを入力してください（8文字以上）');
+      if (!pw) return;
+      const { error } = await supabase.auth.updateUser({ password: pw });
+      toast(error ? '変更できませんでした：' + error.message : 'パスワードを変更しました', 4000);
+    }, 0);
+  }
+  const changed = (newSession?.user?.id || null) !== (session?.user?.id || null);
+  session = newSession;
+  if (!changed) return;
+  // コールバック内で Supabase を直接呼ぶと止まることがあるので、少し後で処理する
+  setTimeout(async () => {
+    if (!session) { db.reset(); member = null; members = []; }
+    try { await loadMember(); await route(); } catch (err) { showError(err); }
+  }, 0);
+});
+
+(async () => {
+  try {
+    const { data } = await supabase.auth.getSession();
+    session = data.session;
+    await loadMember();
+    await route();
+  } catch (err) {
+    showError(err);
+  }
+})();
