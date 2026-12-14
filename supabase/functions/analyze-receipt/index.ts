@@ -31,19 +31,24 @@ Deno.serve(async (req) => {
   const { data: member } = await supabase.from("members").select("household_id").eq("user_id", userData.user.id).maybeSingle();
   if (!member) return json({ error: "家計簿のメンバーではありません" }, 403);
 
-  let body: { system?: unknown; schema?: unknown; image?: { media_type?: unknown; data?: unknown } };
+  type Img = { media_type?: unknown; data?: unknown };
+  let body: { system?: unknown; schema?: unknown; image?: Img; images?: Img[] };
   try {
     body = await req.json();
   } catch {
     return json({ error: "リクエストの形式が正しくありません" }, 400);
   }
-  const { system, schema, image } = body;
-  const mediaType = image?.media_type;
+  const { system, schema } = body;
+  // 1枚なら image、複数枚（スクリーンショットを分けて撮ったもの）なら images で受け取る
+  const images = Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
+  const okImage = (img: Img) =>
+    typeof img?.data === "string" && img.data.length <= 8_000_000 &&
+    ["image/jpeg", "image/png", "image/webp"].includes(String(img.media_type));
   if (
     typeof system !== "string" || system.length > 20000 ||
     typeof schema !== "object" || schema === null ||
-    typeof image?.data !== "string" || image.data.length > 8_000_000 ||
-    !["image/jpeg", "image/png", "image/webp"].includes(String(mediaType))
+    images.length < 1 || images.length > 6 || !images.every(okImage) ||
+    images.reduce((n, img) => n + String(img.data).length, 0) > 24_000_000
   ) {
     return json({ error: "リクエストの内容が正しくありません" }, 400);
   }
@@ -61,8 +66,16 @@ Deno.serve(async (req) => {
         {
           role: "user",
           content: [
-            { type: "image", source: { type: "base64", media_type: mediaType as "image/jpeg", data: image.data } },
-            { type: "text", text: "このレシートを読み取ってください。" },
+            ...images.map((img) => ({
+              type: "image" as const,
+              source: { type: "base64" as const, media_type: img.media_type as "image/jpeg", data: img.data as string },
+            })),
+            {
+              type: "text" as const,
+              text: images.length > 1
+                ? `この${images.length}枚は、1つの注文（またはレシート）を上から順に分けて写したものです。まとめて1件として読み取ってください。`
+                : "このレシートを読み取ってください。",
+            },
           ],
         },
       ],

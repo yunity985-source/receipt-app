@@ -5,7 +5,7 @@ import { CATEGORY_NAMES, PAYMENT_METHOD_NAMES } from './categories.js';
 const SCHEMA = {
   type: 'object',
   properties: {
-    is_receipt: { type: 'boolean', description: '画像がレシート・領収書なら true' },
+    is_receipt: { type: 'boolean', description: '画像がレシート・領収書、または Amazon などネット通販の注文詳細・領収書の画面なら true' },
     store: { type: 'string', description: '店名。不明なら空文字' },
     date: { type: 'string', description: '購入日 YYYY-MM-DD。不明なら空文字' },
     time: { type: 'string', description: '購入時刻 HH:MM。不明なら空文字' },
@@ -54,7 +54,24 @@ const SYSTEM = `あなたは日本のレシートを読み取る担当です。�
   - 不明: 手がかりがない
   複数の方法で支払った場合は金額が大きい方を選び、payment_detail に内訳を書く。
   payment_detail にはカードブランドと下4桁（例: VISA ****1234）やサービス名（例: PayPay、Suica）を書く。カード番号の全桁は書かない。
-- 文字がかすれて読めない部分は推測で埋め、note に一言書く。`;
+- 文字がかすれて読めない部分は推測で埋め、note に一言書く。
+
+## Amazon などネット通販の画面（スクリーンショット）の場合
+- 注文詳細・領収書の画面を、紙のレシートと同じように読み取る。is_receipt は true。
+- 画像が複数あるときは、1つの注文の画面を上から順に分けて撮ったもの。スクロールの都合で前の画像と同じ部分が重なって写っていることがあるので、同じ商品・同じ行を二重に数えない。
+- store は「Amazon」とする（マーケットプレイスの出品者名は入れない）。楽天市場などほかの通販はそのサービス名。
+- date は注文日。time は画面に注文時刻がなければ空文字。
+- items は商品ごとに、price＝価格×数量。配送料・手数料は「配送料」などの行にして category は「その他」。クーポン・プロモーション割引は負の金額の行にする。
+- total は「ご請求額」（ポイントやギフトカード利用分を引いた、実際に支払う額）。「注文合計」と「ご請求額」が違うときはご請求額を使う。
+- Amazonポイント・ギフトカードの利用分は items に入れず、payment_detail に書き添える（例: VISA ****1234（Amazonポイント 300pt 利用））。
+- tax は画面に消費税の記載があればその額、なければ 0。
+- payment_method の判別:
+  - 「Visa」「Mastercard」「JCB」「末尾 1234」などのカード → クレジットカード（payment_detail にブランドと下4桁）
+  - Amazonギフトカード・Amazonポイントだけで支払い → その他
+  - 代金引換・コンビニ払い・ATM払い → 現金
+  - PayPay・d払い・メルペイ・au PAY など → QRコード決済
+  - あと払い（ペイディ）→ その他
+- 注文履歴の一覧画面のように複数の注文が写っていて金額がはっきりしない場合は、いちばん上の注文だけを読み取り、note に「注文の詳細画面で取り込むと正確です」と書く。`;
 
 // Claude API キーはサーバー（Supabase の関数）側にあるので、ログインしていれば読み取れる
 export function hasApiKey() {
@@ -70,14 +87,39 @@ function blobToBase64(blob) {
   });
 }
 
-export async function analyzeReceipt(imageBlob) {
-  const data = await blobToBase64(imageBlob);
-  const { data: res, error } = await supabase.functions.invoke('analyze-receipt', {
-    body: { system: SYSTEM, schema: SCHEMA, image: { media_type: imageBlob.type || 'image/jpeg', data } },
-  });
+// つないで保存した画像を、元のスクリーンショットごとの区切りで切り分ける（読み取り精度のため）
+async function splitImage(blob, parts) {
+  const bmp = await createImageBitmap(blob);
+  const k = bmp.height / parts.reduce((s, h) => s + h, 0); // 保存時に縮小されていても比率で合わせる
+  const out = [];
+  let y = 0;
+  for (const h of parts) {
+    const ph = Math.round(h * k);
+    const canvas = document.createElement('canvas');
+    canvas.width = bmp.width;
+    canvas.height = ph;
+    canvas.getContext('2d').drawImage(bmp, 0, y, bmp.width, ph, 0, 0, bmp.width, ph);
+    out.push(await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9)));
+    y += ph;
+  }
+  bmp.close?.();
+  return out;
+}
+
+export async function analyzeReceipt(imageBlob, parts) {
+  const blobs = parts?.length > 1 ? await splitImage(imageBlob, parts) : [imageBlob];
+  const images = await Promise.all(blobs.map(async (b) => ({ media_type: b.type || 'image/jpeg', data: await blobToBase64(b) })));
+  // 1枚のときは従来どおり image で送る（関数が古いままでも動く）
+  const body = images.length === 1
+    ? { system: SYSTEM, schema: SCHEMA, image: images[0] }
+    : { system: SYSTEM, schema: SCHEMA, images };
+  const { data: res, error } = await supabase.functions.invoke('analyze-receipt', { body });
   if (error) {
     let msg = '';
     try { msg = (await error.context?.json())?.error; } catch {}
+    if (images.length > 1 && error.context?.status === 400) {
+      msg = '複数枚の読み取りには、Supabase の関数（analyze-receipt）の更新が必要です。';
+    }
     if (error.name === 'FunctionsFetchError') msg ||= '通信できませんでした。ネット接続を確認してください。';
     throw new Error(msg || '読み取りに失敗しました：' + error.message);
   }

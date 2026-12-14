@@ -63,6 +63,37 @@ async function compressImage(file, maxEdge = 2000, quality = 0.85) {
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
 }
 
+// 複数のスクリーンショットを上から順に縦につなげて1枚にする。
+// parts には各画像の高さ（つないだ後のピクセル）を返し、読み取りの時に元の区切りで分け直す。
+async function stitchImages(files, maxWidth = 1200, quality = 0.85) {
+  const bmps = await Promise.all(files.map((f) => createImageBitmap(f, { imageOrientation: 'from-image' })));
+  const width = Math.min(maxWidth, Math.max(...bmps.map((b) => b.width)));
+  let parts = bmps.map((b) => Math.round(b.height * (width / b.width)));
+  // iPhone のキャンバス上限（約1600万画素）を超えないよう、必要なら全体を縮める
+  const limit = 14_000_000;
+  let w = width, total = parts.reduce((s, h) => s + h, 0);
+  if (w * total > limit) {
+    const k = Math.sqrt(limit / (w * total));
+    w = Math.floor(w * k);
+    parts = parts.map((h) => Math.floor(h * k));
+    total = parts.reduce((s, h) => s + h, 0);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = total;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, total);
+  let y = 0;
+  bmps.forEach((b, i) => {
+    ctx.drawImage(b, 0, y, w, parts[i]);
+    y += parts[i];
+    b.close?.();
+  });
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+  return { blob, parts };
+}
+
 // レシート1枚の金額をカテゴリ別に分ける。
 // 明細の合計と支払額の差（外税・端数）は各カテゴリへ比例配分する。
 function allocate(r) {
@@ -346,6 +377,12 @@ function renderAdd() {
       <button class="btn secondary block" id="manual">✏️ 画像なしで手入力</button>
     </section>
     <p class="muted">コツ：レシート全体が入るように、平らな場所で真上から撮ると精度が上がります。長いレシートは画面いっぱいに縦向きで。</p>
+    <section class="card">
+      <h2>🛒 Amazon などネットの買い物</h2>
+      <p class="muted">アプリの「注文履歴」→「注文の詳細」をスクリーンショットして、「写真から選ぶ」で取り込みます。<br>
+      1画面に収まらないときは、上から順に何枚か撮って、<b>まとめて選択</b>してください（1件のレシートとして読み取ります）。<br>
+      注文日・商品・ご請求額・お支払い方法が写っていれば大丈夫です。</p>
+    </section>
   `;
   document.getElementById('cam').onclick = () => document.getElementById('cameraInput').click();
   document.getElementById('pick').onclick = () => document.getElementById('fileInput').click();
@@ -363,10 +400,12 @@ function baseReceipt() {
 }
 
 async function onImagePicked(e) {
-  const file = e.target.files[0];
+  const files = [...e.target.files].slice(0, 6);
+  if (e.target.files.length > 6) toast('一度に選べるのは6枚までです。先頭の6枚を使います。', 4000);
   e.target.value = '';
-  if (!file) return;
-  const imageHash = await hashFile(file);
+  if (!files.length) return;
+  const file = files[0];
+  const imageHash = files.length === 1 ? await hashFile(file) : await hashFiles(files);
   if (imageHash) {
     const same = (await db.listReceipts()).find((o) => o.imageHash === imageHash);
     if (same && !confirm(`この写真はすでに登録されています。\n\n${receiptLabel(same)}\n\nもう一度登録しますか？`)) {
@@ -374,9 +413,16 @@ async function onImagePicked(e) {
       return;
     }
   }
-  toast('画像を保存しています…');
-  const blob = await compressImage(file);
+  toast(files.length > 1 ? `${files.length}枚をつないで保存しています…` : '画像を保存しています…');
   const r = baseReceipt();
+  let blob;
+  if (files.length > 1) {
+    const s = await stitchImages(files);
+    blob = s.blob;
+    r.imageParts = s.parts;
+  } else {
+    blob = await compressImage(file);
+  }
   r.imageHash = imageHash;
   await db.saveReceipt(r, blob); // まず画像を確実に保存
   location.hash = `#/r/${encodeURIComponent(r.id)}`;
@@ -386,6 +432,12 @@ async function hashFile(file) {
   if (!crypto.subtle) return null; // https 以外では使えない
   const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashFiles(files) {
+  const hs = await Promise.all(files.map(hashFile));
+  if (hs.some((h) => !h)) return null;
+  return hashFile(new Blob([hs.join(',')]));
 }
 
 function receiptLabel(r) {
@@ -416,7 +468,8 @@ async function runAnalysis(id) {
   try {
     const blob = await db.getImage(id);
     if (!blob) throw new Error('画像が見つかりません。');
-    const res = await analyzeReceipt(blob);
+    const before = await db.getReceipt(id);
+    const res = await analyzeReceipt(blob, before?.imageParts);
     const r = await db.getReceipt(id);
     if (!r) return;
     if (!res.is_receipt) {
