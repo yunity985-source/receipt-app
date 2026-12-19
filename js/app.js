@@ -227,7 +227,36 @@ async function loadMember() {
     const { data: list } = await supabase.from('members').select('user_id, display_name').eq('household_id', member.household_id);
     members = list || [];
     db.init(member.household_id, session.user.id);
+    reclassifyAlcohol().catch((err) => console.error(err));
   }
+}
+
+// 「飲料・お菓子」になっているお酒の商品を「お酒」に直す。直したら true
+function fixAlcohol(items) {
+  let changed = false;
+  for (const i of items || []) {
+    if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) {
+      i.category = 'お酒';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// お酒の判定ルールを増やしたときに、登録済みのレシートも一度だけ振り分け直す
+const ALCOHOL_RULES_VERSION = 2;
+async function reclassifyAlcohol() {
+  const key = `alcohol_rules_v${ALCOHOL_RULES_VERSION}:${member.household_id}`;
+  if (localStorage.getItem(key)) return;
+  let n = 0;
+  for (const r of await db.listReceipts()) {
+    if (!fixAlcohol(r.items)) continue;
+    r.updatedAt = new Date().toISOString();
+    await db.saveReceipt(r);
+    n++;
+  }
+  localStorage.setItem(key, '1');
+  if (n) toast(`お酒の分類を見直し、${n}枚のレシートを更新しました`, 4000);
 }
 
 // ---------- 集計（ホーム） ----------
@@ -484,7 +513,7 @@ async function runAnalysis(id) {
         tax: res.tax,
         paymentMethod: PAYMENT_METHOD_NAMES.includes(res.payment_method) ? res.payment_method : '不明',
         payment: res.payment_detail,
-        items: res.items,
+        items: (fixAlcohol(res.items), res.items),
         note: res.note,
         status: 'done',
       });
@@ -759,7 +788,7 @@ async function uploadLocalData() {
   try {
     for (const r of list) {
       btn.textContent = `アップロード中… ${done}/${list.length}`;
-      for (const i of r.items || []) if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) i.category = 'お酒';
+      fixAlcohol(r.items);
       const blob = await localdb.getImage(r.id);
       await db.saveReceipt(r, blob || null);
       done++;
