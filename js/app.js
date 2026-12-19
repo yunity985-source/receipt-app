@@ -259,6 +259,53 @@ async function reclassifyAlcohol() {
   if (n) toast(`お酒の分類を見直し、${n}枚のレシートを更新しました`, 4000);
 }
 
+// ---------- 覚えた分類（手で直した分類を、同じ商品名に次から使う。夫婦で共有） ----------
+const itemKey = (name) => String(name || '').normalize('NFKC').replace(/\s/g, '').toLowerCase();
+
+async function categoryRules() {
+  return (await db.getSettings()).categoryRules || {};
+}
+
+// 覚えた分類を明細に当てはめる。変わったら true
+async function applyLearned(items) {
+  const rules = await categoryRules();
+  let changed = false;
+  for (const i of items || []) {
+    const rule = rules[itemKey(i.name)];
+    if (rule && CATEGORY_NAMES.includes(rule.category) && i.category !== rule.category) {
+      i.category = rule.category;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// 編集画面で分類を変えた明細を覚え、登録済みの同じ商品もまとめて直せるようにする
+async function learnCategories(list, exceptId) {
+  const learn = list.filter((i) => itemKey(i.name) && (Number(i.price) || 0) >= 0); // 値引き行は覚えない
+  if (!learn.length) return;
+  await db.updateSettings((s) => {
+    s.categoryRules ||= {};
+    for (const i of learn) s.categoryRules[itemKey(i.name)] = { name: i.name, category: i.category, at: new Date().toISOString() };
+    return s;
+  });
+  const targets = (await db.listReceipts()).filter(
+    (r) => r.id !== exceptId && (r.items || []).some((x) => learn.some((i) => itemKey(i.name) === itemKey(x.name) && x.category !== i.category))
+  );
+  const names = learn.map((i) => `「${i.name}」→${i.category}`).join('\n');
+  if (!targets.length) {
+    toast(`分類を覚えました。次から同じ商品は自動でこの分類になります`, 3500);
+    return;
+  }
+  if (!confirm(`分類を覚えました。\n${names}\n\n同じ商品が入っている登録済みのレシートが ${targets.length} 枚あります。こちらもまとめて直しますか？`)) return;
+  for (const r of targets) {
+    await applyLearned(r.items);
+    r.updatedAt = new Date().toISOString();
+    await db.saveReceipt(r);
+  }
+  toast(`${targets.length} 枚のレシートの分類を直しました`, 3500);
+}
+
 // ---------- 集計（ホーム） ----------
 async function renderHome(ym) {
   const all = await db.listReceipts();
@@ -501,6 +548,10 @@ async function runAnalysis(id) {
     const res = await analyzeReceipt(blob, before?.imageParts);
     const r = await db.getReceipt(id);
     if (!r) return;
+    if (res.is_receipt) {
+      fixAlcohol(res.items);
+      await applyLearned(res.items); // 手で直して覚えた分類がいちばん優先
+    }
     if (!res.is_receipt) {
       r.status = 'error';
       r.note = 'レシートとして読み取れませんでした。撮り直すか手入力してください。';
@@ -513,7 +564,7 @@ async function runAnalysis(id) {
         tax: res.tax,
         paymentMethod: PAYMENT_METHOD_NAMES.includes(res.payment_method) ? res.payment_method : '不明',
         payment: res.payment_detail,
-        items: (fixAlcohol(res.items), res.items),
+        items: res.items,
         note: res.note,
         status: 'done',
       });
@@ -602,6 +653,7 @@ async function renderEditor(id) {
   if (isBusy) return;
 
   const items = (r.items || []).map((i) => ({ ...i }));
+  const recategorized = new Set(); // 分類を手で変えた明細（保存時に覚える）
   const $items = document.getElementById('items');
   const catOptions = (sel) => CATEGORY_NAMES.map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
 
@@ -644,7 +696,10 @@ async function renderEditor(id) {
     const i = items[Number(row.dataset.idx)];
     const k = e.target.dataset.k;
     i[k] = k === 'price' ? num(e.target.value) : k === 'quantity' ? Number(e.target.value) || 0 : e.target.value;
-    if (k === 'category') e.target.style.borderLeftColor = categoryColor(i.category);
+    if (k === 'category') {
+      e.target.style.borderLeftColor = categoryColor(i.category);
+      recategorized.add(i);
+    }
     updateSum();
   });
   $items.addEventListener('click', (e) => {
@@ -671,7 +726,12 @@ async function renderEditor(id) {
       updatedAt: new Date().toISOString(),
     });
     await db.saveReceipt(r);
-    toast('保存しました');
+    const learn = r.items.filter((i) => recategorized.has(i));
+    if (learn.length) {
+      try { await learnCategories(learn, r.id); } catch (err) { toast(err.message, 4000); }
+    } else {
+      toast('保存しました');
+    }
     location.hash = `#/m/${monthOf(r.date)}`;
   };
   document.getElementById('reanalyze')?.addEventListener('click', () => runAnalysis(id));
@@ -702,6 +762,7 @@ async function renderSettings() {
   const count = (await db.listReceipts()).length;
   const localCount = await countLocalReceipts();
   const h = member.households || {};
+  const rules = Object.entries(await categoryRules()).sort((a, b) => (b[1].at || '').localeCompare(a[1].at || ''));
 
   $view.innerHTML = `
     <section class="card">
@@ -726,6 +787,14 @@ async function renderSettings() {
           <span class="sw">${s.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
           <b>${s.name}</b><small>${s.desc}</small>
         </button>`).join('')}</div>
+    </section>
+    <section class="card">
+      <h2>覚えた分類（${rules.length}件）</h2>
+      <p class="muted">レシートの編集画面で明細の分類を変えて保存すると、その商品名を覚えて、次から自動でその分類にします。夫婦で共有されます。</p>
+      ${rules.length ? `<details><summary class="muted">一覧を見る</summary><div class="rules">${rules.map(([k, v]) => `
+        <div class="rule"><span class="dot" style="background:${categoryColor(v.category)}"></span>
+          <span class="rn">${esc(v.name)}</span><span class="rc">${esc(v.category)}</span>
+          <button class="del" data-rule="${esc(k)}" aria-label="忘れる">✕</button></div>`).join('')}</div></details>` : ''}
     </section>
     <section class="card">
       <h2>データ</h2>
@@ -757,6 +826,16 @@ async function renderSettings() {
     const s = applySkin(b.dataset.skin);
     document.querySelectorAll('.skinopt').forEach((x) => x.classList.toggle('on', x === b));
     toast(`「${s.name}」にしました`);
+  });
+  document.querySelectorAll('[data-rule]').forEach((b) => b.onclick = async () => {
+    const key = b.dataset.rule;
+    const name = b.parentElement.querySelector('.rn').textContent;
+    if (!confirm(`「${name}」の分類を忘れますか？（登録済みのレシートはそのままです）`)) return;
+    try {
+      await db.updateSettings((s) => { delete s.categoryRules?.[key]; return s; });
+      b.parentElement.remove();
+      toast('忘れました');
+    } catch (err) { toast(err.message, 4000); }
   });
   document.getElementById('upload')?.addEventListener('click', uploadLocalData);
   document.getElementById('backup').onclick = exportBackup;

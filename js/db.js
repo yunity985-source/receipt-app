@@ -6,7 +6,13 @@ const BUCKET = 'receipts';
 let householdId = null;
 let myUserId = null;
 let cache = null; // Map<id, receipt>
+let settings = {}; // 家計簿の共有設定（覚えた分類など）
 let channel = null;
+
+// 共有設定は receipts テーブルの特別な1行に置く（テーブルを増やさずに済むように）。
+// レシートの一覧には出さない。
+const settingsId = () => `settings:${householdId}`;
+const isSettingsId = (id) => String(id).startsWith('settings:');
 const listeners = new Set();
 
 const clone = (r) => structuredClone(r);
@@ -30,6 +36,7 @@ export function init(hid, userId) {
 export function reset() {
   householdId = null;
   cache = null;
+  settings = {};
   if (channel) supabase.removeChannel(channel);
   channel = null;
 }
@@ -41,8 +48,12 @@ function subscribe() {
     .channel('receipts-' + householdId)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'receipts' }, (p) => {
       if (!cache) return;
-      if (p.eventType === 'DELETE') cache.delete(p.old.id);
-      else if (p.new.household_id === householdId) cache.set(p.new.id, fromRow(p.new));
+      const id = p.eventType === 'DELETE' ? p.old.id : p.new.id;
+      if (isSettingsId(id)) {
+        if (p.eventType === 'DELETE') settings = {};
+        else if (p.new.household_id === householdId) settings = p.new.data || {};
+      } else if (p.eventType === 'DELETE') cache.delete(id);
+      else if (p.new.household_id === householdId) cache.set(id, fromRow(p.new));
       listeners.forEach((fn) => fn(p));
     })
     .subscribe();
@@ -55,7 +66,25 @@ export function onChange(fn) {
 async function load() {
   const { data, error } = await supabase.from('receipts').select('id, created_by, data').eq('household_id', householdId);
   if (error) throw new Error('データを読み込めませんでした：' + error.message);
-  cache = new Map(data.map((row) => [row.id, fromRow(row)]));
+  settings = data.find((row) => row.id === settingsId())?.data || {};
+  cache = new Map(data.filter((row) => !isSettingsId(row.id)).map((row) => [row.id, fromRow(row)]));
+}
+
+// ---------- 共有設定 ----------
+export async function getSettings() {
+  if (!cache) await load();
+  return clone(settings);
+}
+
+// 相手の変更を消さないよう、最新を読み直してから書き換える
+export async function updateSettings(fn) {
+  const { data, error: e1 } = await supabase.from('receipts').select('data').eq('id', settingsId()).maybeSingle();
+  if (e1) throw new Error('設定を読み込めませんでした：' + e1.message);
+  const next = fn(clone(data?.data || {})) || {};
+  const { error } = await supabase.from('receipts').upsert({ id: settingsId(), household_id: householdId, date: null, data: next });
+  if (error) throw new Error('設定を保存できませんでした：' + error.message);
+  settings = next;
+  return clone(next);
 }
 
 export async function refresh() {
@@ -116,6 +145,7 @@ export async function clearAll() {
   const { error } = await supabase.from('receipts').delete().eq('household_id', householdId);
   if (error) throw new Error('削除できませんでした：' + error.message);
   cache = new Map();
+  settings = {};
   await imageCache.clear();
 }
 

@@ -223,3 +223,13 @@ html[data-skin="wa"] .topbar h1, html[data-skin="wa"] .card h2, html[data-skin="
 html[data-skin="wa"] .card h2 { border-left: 4px solid #c8402f; padding-left: 8px; }
 html[data-skin="wa"] .months .m.cur .b { background: #c8402f; }
 html[data-skin="wa"] .btn { border-radius: 2px; }
+
+/* 覚えた分類 */
+.rules { margin-top: 8px; }
+.rule { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.rule:last-child { border-bottom: 0; }
+.rule .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.rule .rn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule .rc { color: var(--muted); font-size: 12px; }
+.rule .del { border: 0; background: none; color: var(--danger); font-size: 16px; padding: 0 4px; cursor: pointer; }
+details summary { cursor: pointer; }

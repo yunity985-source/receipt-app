@@ -1,5 +1,5 @@
 // オフラインでも画面を開けるよう、アプリ本体をキャッシュする
-const CACHE = 'receipt-app-v10';
+const CACHE = 'receipt-app-v11';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/db.js', 'js/localdb.js', 'js/supabase.js', 'js/claude.js', 'js/categories.js', 'js/skins.js'];
 
