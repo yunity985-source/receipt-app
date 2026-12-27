@@ -3,7 +3,9 @@ import * as localdb from './localdb.js';
 import { supabase } from './supabase.js';
 import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
 import { SKINS, currentSkin, applySkin } from './skins.js';
-import { analyzeReceipt, hasApiKey } from './claude.js';
+import { analyzeReceipt, askClaude, hasApiKey } from './claude.js';
+import { renderReview } from './review.js';
+import { renderMeals } from './meals.js';
 
 const $view = document.getElementById('view');
 const analyzing = new Set(); // 読み取り中のレシートID
@@ -112,6 +114,9 @@ function allocate(r) {
   return out;
 }
 
+// 見直し・献立の画面（別ファイル）に渡す道具
+const pageContext = { $view, db, ask: askClaude, allocate, yen, fmt, num, esc, toast, todayStr, monthOf, shiftMonth, monthLabel };
+
 // ---------- ルーティング ----------
 async function route() {
   objectUrls.forEach((u) => URL.revokeObjectURL(u));
@@ -120,13 +125,15 @@ async function route() {
   document.querySelector('.tabbar').hidden = !(session && member);
   if (!session) return renderLogin();
   if (!member) return renderJoin();
-  const tab = h.startsWith('/settings') ? 'settings' : h.startsWith('/add') ? 'add' : 'home';
+  const tab = h.startsWith('/settings') ? 'settings' : h.startsWith('/add') ? 'add' : h.startsWith('/review') ? 'review' : h.startsWith('/meals') ? 'meals' : 'home';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
 
   let m;
   if ((m = h.match(/^\/r\/(.+)$/))) return renderEditor(decodeURIComponent(m[1]));
   if (h.startsWith('/add')) return renderAdd();
   if (h.startsWith('/settings')) return renderSettings();
+  if (h.startsWith('/review')) return renderReview(pageContext);
+  if (h.startsWith('/meals')) return renderMeals(pageContext);
   m = h.match(/^\/m\/(\d{4}-\d{2})$/);
   return renderHome(m ? m[1] : monthOf(todayStr()));
 }

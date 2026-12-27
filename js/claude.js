@@ -106,6 +106,22 @@ async function splitImage(blob, parts) {
   return out;
 }
 
+// 文章だけの相談（家計見直し・献立）。schema の形の JSON を返す
+export async function askClaude({ system, schema, prompt }) {
+  const { data: res, error } = await supabase.functions.invoke('analyze-receipt', { body: { system, schema, prompt } });
+  if (error) {
+    let msg = '';
+    try { msg = (await error.context?.json())?.error; } catch {}
+    if (error.context?.status === 400) msg = 'この機能を使うには、Supabase の関数（analyze-receipt）の更新が必要です。';
+    if ([504, 546].includes(error.context?.status)) msg = '時間がかかりすぎて中断されました。もう一度お試しください。';
+    if (error.name === 'FunctionsFetchError') msg ||= '通信できませんでした。画面を開いたまま、もう一度お試しください。';
+    throw new Error(msg || '相談に失敗しました：' + error.message);
+  }
+  if (res.stop_reason === 'refusal') throw new Error('この内容には回答できませんでした。');
+  if (res.stop_reason === 'max_tokens') throw new Error('回答が長すぎて途中で切れました。もう一度お試しください。');
+  return JSON.parse(res.text);
+}
+
 export async function analyzeReceipt(imageBlob, parts) {
   const blobs = parts?.length > 1 ? await splitImage(imageBlob, parts) : [imageBlob];
   const images = await Promise.all(blobs.map(async (b) => ({ media_type: b.type || 'image/jpeg', data: await blobToBase64(b) })));

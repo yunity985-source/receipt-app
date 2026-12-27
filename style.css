@@ -233,3 +233,32 @@ html[data-skin="wa"] .btn { border-radius: 2px; }
 .rule .rc { color: var(--muted); font-size: 12px; }
 .rule .del { border: 0; background: none; color: var(--danger); font-size: 16px; padding: 0 4px; cursor: pointer; }
 details summary { cursor: pointer; }
+
+/* 見直し・献立 */
+.grow { flex: 1; min-width: 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.line { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.line:last-child { border-bottom: 0; }
+.line input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.line input:checked ~ span { opacity: .45; text-decoration: line-through; }
+.amt { font-weight: 600; font-variant-numeric: tabular-nums; }
+.diff { font-size: 12px; font-variant-numeric: tabular-nums; }
+.diff.up { color: var(--danger); }
+.diff.down { color: var(--muted); }
+.card h2.sub { font-size: 14px; margin: 14px 0 4px; }
+.card ul { margin: 0 0 10px; padding-left: 20px; }
+.estimate { background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+.estimate b { font-size: 22px; }
+.finding { border-top: 1px solid var(--line); padding: 10px 0; }
+.finding p { margin: 6px 0 0; }
+.field textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font: inherit; color: inherit; resize: vertical; }
+.seg { display: flex; gap: 6px; }
+.seg button, .chips button { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 10px; cursor: pointer; }
+.seg button { flex: 1; }
+.seg button[aria-pressed="true"], .chips button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { font-size: 13px; }
+.mealday { border-top: 1px solid var(--line); padding: 10px 0; }
+.mealrow { display: flex; gap: 10px; margin-top: 5px; }
+.mealrow > span:first-child { flex: none; color: var(--accent); font-weight: 600; font-size: 13px; line-height: 1.7; }
+.card { scroll-margin-top: calc(56px + env(safe-area-inset-top)); }

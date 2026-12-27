@@ -1,4 +1,4 @@
-// レシート画像を Claude で読み取るサーバー関数。
+// レシート画像の読み取りと、家計見直し・献立の相談を Claude に送るサーバー関数。
 // Claude API キーはここ（Supabase の Secrets: ANTHROPIC_API_KEY）にだけ置く。
 // 読み取りの指示（system）と出力の形（schema）はアプリから受け取るので、分類を変えても再デプロイ不要。
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -32,22 +32,24 @@ Deno.serve(async (req) => {
   if (!member) return json({ error: "家計簿のメンバーではありません" }, 403);
 
   type Img = { media_type?: unknown; data?: unknown };
-  let body: { system?: unknown; schema?: unknown; image?: Img; images?: Img[] };
+  let body: { system?: unknown; schema?: unknown; image?: Img; images?: Img[]; prompt?: unknown };
   try {
     body = await req.json();
   } catch {
     return json({ error: "リクエストの形式が正しくありません" }, 400);
   }
-  const { system, schema } = body;
+  const { system, schema, prompt } = body;
+  // prompt があれば文章だけの相談（家計見直し・献立）。画像は使わない
+  const isText = typeof prompt === "string" && prompt.length > 0;
   // 1枚なら image、複数枚（スクリーンショットを分けて撮ったもの）なら images で受け取る
-  const images = Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
+  const images = isText ? [] : Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
   const okImage = (img: Img) =>
     typeof img?.data === "string" && img.data.length <= 8_000_000 &&
     ["image/jpeg", "image/png", "image/webp"].includes(String(img.media_type));
   if (
     typeof system !== "string" || system.length > 20000 ||
     typeof schema !== "object" || schema === null ||
-    images.length < 1 || images.length > 6 || !images.every(okImage) ||
+    (isText ? (prompt as string).length > 40000 : images.length < 1) || images.length > 6 || !images.every(okImage) ||
     images.reduce((n, img) => n + String(img.data).length, 0) > 24_000_000
   ) {
     return json({ error: "リクエストの内容が正しくありません" }, 400);
@@ -72,7 +74,9 @@ Deno.serve(async (req) => {
             })),
             {
               type: "text" as const,
-              text: images.length > 1
+              text: isText
+                ? (prompt as string)
+                : images.length > 1
                 ? `この${images.length}枚は、1つの注文（またはレシート）を上から順に分けて写したものです。まとめて1件として読み取ってください。`
                 : "このレシートを読み取ってください。",
             },
@@ -87,10 +91,10 @@ Deno.serve(async (req) => {
       return json({ error: "サーバーの Claude API キーが正しくありません。Supabase の Secrets を確認してください。" }, 500);
     } else if (err instanceof Anthropic.RateLimitError) {
       return json({ error: "利用上限に達しました。少し待ってから再度お試しください。" }, 429);
-    } else if (err instanceof Anthropic.APIStatusError) {
-      return json({ error: `読み取りに失敗しました（${err.status}）: ${err.message}` }, 502);
     } else if (err instanceof Anthropic.APIConnectionError) {
       return json({ error: "サーバーから Claude に接続できませんでした。" }, 502);
+    } else if (err instanceof Anthropic.APIError) {
+      return json({ error: `Claude の処理に失敗しました（${err.status}）: ${err.message}` }, 502);
     }
     console.error(err);
     return json({ error: "読み取り中にエラーが起きました。" }, 500);
