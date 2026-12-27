@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import * as localdb from './localdb.js';
 import { supabase } from './supabase.js';
-import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
+import { CATEGORIES, CATEGORY_NAMES, categoryColor, looksLikeAlcohol, looksLikePet, PAYMENT_METHODS, PAYMENT_METHOD_NAMES, paymentInfo, guessPaymentMethod, AEON_PAY } from './categories.js';
 import { SKINS, currentSkin, applySkin } from './skins.js';
 import { analyzeReceipt, askClaude, hasApiKey } from './claude.js';
 import { renderReview } from './review.js';
@@ -234,36 +234,41 @@ async function loadMember() {
     const { data: list } = await supabase.from('members').select('user_id, display_name').eq('household_id', member.household_id);
     members = list || [];
     db.init(member.household_id, session.user.id);
-    reclassifyAlcohol().catch((err) => console.error(err));
+    reclassify().catch((err) => console.error(err));
   }
 }
 
-// 「飲料・お菓子」になっているお酒の商品を「お酒」に直す。直したら true
-function fixAlcohol(items) {
+// 品名からわかるお酒・ペット用品の分類を直す。直したら true
+function fixCategories(items) {
   let changed = false;
   for (const i of items || []) {
-    if (i.category === '飲料・お菓子' && looksLikeAlcohol(i.name)) {
-      i.category = 'お酒';
+    const to = i.category === '飲料・お菓子' && looksLikeAlcohol(i.name) ? 'お酒'
+      : i.category !== 'ペット' && looksLikePet(i.name) ? 'ペット' : null;
+    if (to) {
+      i.category = to;
       changed = true;
     }
   }
   return changed;
 }
 
-// お酒の判定ルールを増やしたときに、登録済みのレシートも一度だけ振り分け直す
-const ALCOHOL_RULES_VERSION = 2;
-async function reclassifyAlcohol() {
-  const key = `alcohol_rules_v${ALCOHOL_RULES_VERSION}:${member.household_id}`;
+// 判定ルールを増やしたときに、登録済みのレシートも一度だけ振り分け直す
+const CATEGORY_RULES_VERSION = 3;
+async function reclassify() {
+  const key = `alcohol_rules_v${CATEGORY_RULES_VERSION}:${member.household_id}`;
   if (localStorage.getItem(key)) return;
   let n = 0;
   for (const r of await db.listReceipts()) {
-    if (!fixAlcohol(r.items)) continue;
+    const before = JSON.stringify(r.items);
+    fixCategories(r.items);
+    await applyLearned(r.items); // 手で直して覚えた分類がいちばん優先
+    if (JSON.stringify(r.items) === before) continue;
     r.updatedAt = new Date().toISOString();
     await db.saveReceipt(r);
     n++;
   }
   localStorage.setItem(key, '1');
-  if (n) toast(`お酒の分類を見直し、${n}枚のレシートを更新しました`, 4000);
+  if (n) toast(`お酒・ペットの分類を見直し、${n}枚のレシートを更新しました`, 4000);
 }
 
 // ---------- 覚えた分類（手で直した分類を、同じ商品名に次から使う。夫婦で共有） ----------
@@ -556,7 +561,7 @@ async function runAnalysis(id) {
     const r = await db.getReceipt(id);
     if (!r) return;
     if (res.is_receipt) {
-      fixAlcohol(res.items);
+      fixCategories(res.items);
       await applyLearned(res.items); // 手で直して覚えた分類がいちばん優先
     }
     if (!res.is_receipt) {
@@ -874,7 +879,7 @@ async function uploadLocalData() {
   try {
     for (const r of list) {
       btn.textContent = `アップロード中… ${done}/${list.length}`;
-      fixAlcohol(r.items);
+      fixCategories(r.items);
       const blob = await localdb.getImage(r.id);
       await db.saveReceipt(r, blob || null);
       done++;

@@ -5,6 +5,7 @@ export const CATEGORIES = [
   { name: 'お酒', color: '#c9184a' },
   { name: '外食', color: '#e9c46a' },
   { name: '日用品', color: '#f4a261' },
+  { name: 'ペット', color: '#f15bb5' },
   { name: '医療・美容', color: '#e76f51' },
   { name: '衣類', color: '#9c6644' },
   { name: '趣味・娯楽', color: '#7b6cd9' },
@@ -21,6 +22,12 @@ const NON_ALCOHOL = /ノンアル|アルコールフリー|ALC\.?0|0\.00%|オー
 export function looksLikeAlcohol(name) {
   const n = String(name || '').normalize('NFKC');
   return ALCOHOL.test(n) && !NON_ALCOHOL.test(n);
+}
+
+// 品名からペット用品かどうかを推測する（ホットドッグ・ペットボトルなどは除く）
+const PET = /ドッグ(?:フード|ラン)|キャットフード|(?<!カー|トラン|パ)ペット(?!ボトル|茶|飲料|コーヒー|水)|犬用|愛犬|成犬|幼犬|柴犬|猫用|愛猫|成猫|子猫|猫砂|動物病院|トリミング|フィラリア|狂犬病|デンタルガム|ちゅ[〜~ー]る|ペディグリー|サイエンス・?ダイエット|ロイヤルカナン|アイムス|ユーカヌバ|いなばわんわん|デオシート|銀のスプーン|モンプチ/i;
+export function looksLikePet(name) {
+  return PET.test(String(name || '').normalize('NFKC'));
 }
 
 // 支払方法の種類
